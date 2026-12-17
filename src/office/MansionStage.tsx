@@ -412,7 +412,7 @@ export const MansionStage: React.FC<MansionStageProps> = ({
     flashToast(toastLabel);
   };
 
-  const activeTasksCount = tasks.filter((t) => t.status === 'in_progress').length;
+  const activeTasksCount = tasks.filter((t) => t.status === 'doing' || t.status === 'review').length;
   const doneTasksCount = tasks.filter((t) => t.status === 'done').length;
   const discussingAgents = agents.filter((a) => a.state === 'discussing' || a.state === 'syncing');
 
