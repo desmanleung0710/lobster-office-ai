@@ -25,7 +25,9 @@ jobs:
         run: |
           npm run typecheck
           npm test
-      - name: Build PWA
+      - name: Build PWA for GitHub Pages
+        env:
+          VITE_BASE_PATH: /lobster-office-ai/
         run: npm run build
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

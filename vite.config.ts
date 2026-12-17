@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
-  base: './',
+  base: process.env.VITE_BASE_PATH || './',
   plugins: [
     react(),
     tailwindcss(),
@@ -36,25 +36,25 @@ export default defineConfig({
         'assets/room-lounge.jpg',
       ],
       manifest: {
-        name: '龍蝦辦公室 AI — Lobster Office',
-        short_name: '龍蝦辦公室',
-        description: '2.5D 夜間霓虹多 AI 群組自主開發總部，支援 Windows 與 Android 即時雲端同步。',
+        name: 'AI 團隊辦公室 — Lobster Office',
+        short_name: 'AI 團隊辦公室',
+        description: '3D 建築切面多 AI 群組自主開發總部，支援 Windows 與 Android 即時雲端同步。',
         theme_color: '#0c1020',
         background_color: '#090c18',
         display: 'standalone',
         orientation: 'any',
-        start_url: '/',
-        scope: '/',
+        start_url: './',
+        scope: './',
         lang: 'zh-Hant',
         icons: [
           {
-            src: '/icons/icon-192.png',
+            src: './icons/icon-192.png',
             sizes: '192x192',
             type: 'image/png',
             purpose: 'any maskable',
           },
           {
-            src: '/icons/icon-512.png',
+            src: './icons/icon-512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'any maskable',
@@ -66,9 +66,10 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
+        navigateFallback: null,
       },
       devOptions: {
-        enabled: true,
+        enabled: false,
       },
     }),
   ],
