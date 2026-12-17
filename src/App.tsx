@@ -248,10 +248,15 @@ export function App() {
               activeRoom={activeRoom}
               selectedAgentId={selectedAgentId}
               isRunning={store.isRunning}
+              projectGoal={store.project.goal}
+              tasks={store.tasks}
               onChangeRoom={(r) => setActiveRoom(r)}
               onSelectAgent={(id) => setSelectedAgentId(id)}
               onOpenMemo={() => setMemoOpen(true)}
               onQuickDemo={() => void store.startProject(goalInput)}
+              onCommandAgentRoom={(agentId, nextState, bubbleText) =>
+                void store.setAgentManualState(agentId, nextState, bubbleText)
+              }
             />
 
             {/* Signature Bottom Horizontal AI Portrait Dock (Click any AI portrait -> enters their private 3D room!) */}

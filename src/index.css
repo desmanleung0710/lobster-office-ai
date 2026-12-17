@@ -143,6 +143,19 @@
   animation: pulseHolo 2.2s ease-in-out infinite;
 }
 
+@keyframes codeScroll {
+  0% {
+    transform: translateY(0px);
+  }
+  100% {
+    transform: translateY(-22px);
+  }
+}
+
+.anim-code-scroll {
+  animation: codeScroll 3.2s linear infinite;
+}
+
 /* Subtle architectural wood floor pattern */
 .wood-floor {
   background-color: #271f33;

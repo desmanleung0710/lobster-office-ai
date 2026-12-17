@@ -8,6 +8,7 @@ import {
   type OrchestratorAdapter,
 } from '../orchestrator';
 import {
+  AGENT_SPRITE_FRAMES,
   DEFAULT_AGENTS,
   type DailyMemo,
   type GroupMessage,
@@ -16,6 +17,12 @@ import {
   type OfficeTask,
   type ProjectArtifact,
 } from '../../types/office';
+import {
+  LOUNGE_SEAT_XS,
+  MANSION_ROOMS,
+  MEETING_CHAIR_XS,
+  computeMansionPath,
+} from '../../office/mansionGraph';
 
 describe('Encrypted API Key Vault (Web Crypto AES-GCM)', () => {
   it('encrypts and decrypts multi-provider credentials including Grok, Grok Bot, and Manus', async () => {
@@ -265,3 +272,45 @@ describe('Autonomous Multi-AI Orchestrator Loop', () => {
     expect(memos).toHaveLength(1);
   });
 });
+
+describe('2-Story Mansion Physics Graph & 30 Sprite Poses', () => {
+  it('routes same-floor movement cleanly through intermediate hinged doors', () => {
+    const pmDesk = MANSION_ROOMS['pm-room'];
+    const path = computeMansionPath(pmDesk.seatX, pmDesk.floorY, MEETING_CHAIR_XS[1], 2);
+    const doorIds = path.filter((wp) => wp.doorId).map((wp) => wp.doorId);
+    expect(doorIds).toEqual(['d-2f-pm-arch', 'd-2f-arch-meet']);
+    expect(path.some((wp) => wp.isStair)).toBe(false);
+    expect(path[path.length - 1]).toEqual({
+      x: MEETING_CHAIR_XS[1],
+      y: 44,
+      floor: 2,
+    });
+  });
+
+  it('routes cross-floor navigation via 2F-to-1F staircase and tea lounge doors', () => {
+    const pmDesk = MANSION_ROOMS['pm-room'];
+    const path = computeMansionPath(pmDesk.seatX, pmDesk.floorY, LOUNGE_SEAT_XS[0], 1);
+    const stairPoints = path.filter((wp) => wp.isStair);
+    expect(stairPoints).toHaveLength(3);
+    const doorIds = path.filter((wp) => wp.doorId).map((wp) => wp.doorId);
+    expect(doorIds).toContain('d-2f-meet-stairs');
+    expect(doorIds).toContain('d-1f-lounge-stairs');
+    expect(path[path.length - 1]).toEqual({
+      x: LOUNGE_SEAT_XS[0],
+      y: 92,
+      floor: 1,
+    });
+  });
+
+  it('provides all 6 transparent sprite pose frames for every default AI character', () => {
+    const poses = ['type1', 'type2', 'tea', 'chat', 'walk1', 'walk2'] as const;
+    for (const agent of DEFAULT_AGENTS) {
+      const set = AGENT_SPRITE_FRAMES[agent.id];
+      expect(set).toBeDefined();
+      for (const pose of poses) {
+        expect(set[pose]).toMatch(/^\.\/assets\/sprites\/.+\.webp$/);
+      }
+    }
+  });
+});
+

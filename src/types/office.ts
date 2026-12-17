@@ -1,3 +1,5 @@
+import type { SpritePose } from '../office/mansionGraph';
+
 export type AIProviderId =
   | 'demo'
   | 'gemini'
@@ -410,6 +412,23 @@ export const AGENT_CHIBIS: Record<string, string> = {
   'coder-lobster': './assets/chibi-coder.png',
   'research-lobster': './assets/chibi-research.png',
   'qa-lobster': './assets/chibi-qa.png',
+};
+
+const makeSpriteSet = (dir: 'pm' | 'arch' | 'coder' | 'res' | 'qa'): Record<SpritePose, string> => ({
+  type1: `./assets/sprites/${dir}/type1.webp`,
+  type2: `./assets/sprites/${dir}/type2.webp`,
+  tea: `./assets/sprites/${dir}/tea.webp`,
+  chat: `./assets/sprites/${dir}/chat.webp`,
+  walk1: `./assets/sprites/${dir}/walk1.webp`,
+  walk2: `./assets/sprites/${dir}/walk2.webp`,
+});
+
+export const AGENT_SPRITE_FRAMES: Record<string, Record<SpritePose, string>> = {
+  'pm-lobster': makeSpriteSet('pm'),
+  'arch-lobster': makeSpriteSet('arch'),
+  'coder-lobster': makeSpriteSet('coder'),
+  'research-lobster': makeSpriteSet('res'),
+  'qa-lobster': makeSpriteSet('qa'),
 };
 
 export type DedicatedRoomId =
