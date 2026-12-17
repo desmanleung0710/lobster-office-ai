@@ -347,61 +347,57 @@ export const OfficeCanvas: React.FC<OfficeCanvasProps> = ({
               style={{
                 left: `${dp.x}%`,
                 top: `${dp.y}%`,
-                borderColor: isMeetingLive ? '#f59e0b' : dp.accent,
-                boxShadow: isMeetingLive
-                  ? '0 0 22px rgba(245,158,11,0.75)'
-                  : `0 0 16px ${dp.accent}55`,
               }}
-              className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 px-2.5 py-1.5 rounded-2xl border-[1.5px] bg-[#0a1022]/90 hover:bg-[#131c3a] backdrop-blur-md transition-all hover:scale-110 active:scale-95 flex items-center gap-2 text-left max-w-[155px] sm:max-w-[205px] ${
+              className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-1 transition-all hover:scale-110 active:scale-95 group ${
                 isMeetingLive ? 'animate-pulse' : ''
               }`}
             >
-              {owner ? (
-                <img
-                  src={AGENT_AVATARS[owner.id]}
-                  alt={owner.name}
-                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover border shrink-0"
-                  style={{ borderColor: dp.accent }}
-                />
-              ) : (
+              {/* Sleek Architectural Department Title Pill (Matches reference image!) */}
+              <div
+                style={{
+                  borderColor: isMeetingLive ? '#f59e0b' : 'rgba(255,255,255,0.22)',
+                  boxShadow: isMeetingLive
+                    ? '0 0 18px rgba(245,158,11,0.65)'
+                    : '0 6px 18px rgba(0,0,0,0.75)',
+                }}
+                className="px-2.5 py-1 rounded-full bg-black/82 group-hover:bg-black/95 border backdrop-blur-md flex items-center gap-1.5"
+              >
                 <span
-                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-sm border shrink-0 bg-slate-900"
-                  style={{ borderColor: dp.accent }}
-                >
-                  {dp.roomId === 'meeting' ? '🗣️' : '☕'}
-                </span>
-              )}
-
-              <div className="min-w-0">
-                <div
-                  style={{ color: dp.accent }}
-                  className="text-[10px] sm:text-xs font-extrabold truncate leading-tight"
-                >
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{
+                    backgroundColor: owner
+                      ? ownerHere
+                        ? getDotColor(owner.state)
+                        : '#f59e0b'
+                      : occupantsHere.length > 0
+                        ? '#22c55e'
+                        : '#94a3b8',
+                  }}
+                />
+                <span className="text-[11px] sm:text-xs font-extrabold text-white tracking-wide whitespace-nowrap">
                   {dp.label}
-                </div>
-                <div className="text-[9px] sm:text-[10px] text-slate-200 truncate flex items-center gap-1 mt-0.5">
-                  {owner ? (
-                    ownerHere ? (
-                      <>
-                        <span
-                          className="w-1.5 h-1.5 rounded-full shrink-0"
-                          style={{ backgroundColor: getDotColor(owner.state) }}
-                        />
-                        <span>{STATE_META[owner.state].label} · 點擊入房</span>
-                      </>
-                    ) : (
-                      <span className="text-amber-300">
-                        📍 在{ROOM_NAME_MAP[ownerCurrentRoom ?? 'lounge'].replace(/^.+?\s/, '')}
-                      </span>
-                    )
-                  ) : (
+                </span>
+              </div>
+
+              {/* Compact Sub-Tag Badge underneath (Role + Live Location) */}
+              <div className="px-2 py-0.5 rounded-md bg-black/75 border border-white/15 text-[9px] sm:text-[10px] text-slate-200 whitespace-nowrap shadow">
+                {owner ? (
+                  ownerHere ? (
                     <span>
-                      {occupantsHere.length > 0
-                        ? `● ${occupantsHere.length} 位在內 · 點擊進入`
-                        : '目前空置 · 點擊巡視'}
+                      {PROVIDER_SPECS[owner.provider]?.shortName} · {owner.name}
                     </span>
-                  )}
-                </div>
+                  ) : (
+                    <span className="text-amber-300">
+                      📍 在{ROOM_NAME_MAP[ownerCurrentRoom ?? 'lounge'].replace(/^.+?\s/, '')}
+                    </span>
+                  )
+                ) : (
+                  <span>
+                    {occupantsHere.length > 0
+                      ? `● ${occupantsHere.length} 位在內`
+                      : dp.subtitle}
+                  </span>
+                )}
               </div>
             </button>
           );
