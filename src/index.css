@@ -1,0 +1,175 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #090c18;
+    color: #f1f5f9;
+    font-family: 'Inter', 'Noto Sans TC', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  }
+}
+
+.glass-panel {
+  background: linear-gradient(180deg, rgba(20, 25, 44, 0.88) 0%, rgba(12, 16, 30, 0.94) 100%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.hq-stage-shadow {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 20px 50px rgba(0, 0, 0, 0.6);
+}
+
+/* Human-like natural motion animations */
+@keyframes walkWaddle {
+  0%, 100% {
+    transform: translateY(0px) rotate(-5deg);
+  }
+  25% {
+    transform: translateY(-5px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(0px) rotate(5deg);
+  }
+  75% {
+    transform: translateY(-5px) rotate(0deg);
+  }
+}
+
+@keyframes seatTyping {
+  0%, 100% {
+    transform: translateY(0px) rotate(-1.6deg) scaleY(1);
+  }
+  30% {
+    transform: translateY(1.5px) rotate(1.6deg) scaleY(0.985);
+  }
+  65% {
+    transform: translateY(-0.5px) rotate(-1.2deg) scaleY(1.01);
+  }
+}
+
+@keyframes seatRelaxTea {
+  0%, 100% {
+    transform: translateY(0px) rotate(-1.5deg);
+  }
+  50% {
+    transform: translateY(-2px) rotate(2deg);
+  }
+}
+
+@keyframes speakNod {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  35% {
+    transform: translateY(-3px) scale(1.04) rotate(-2deg);
+  }
+  70% {
+    transform: translateY(0px) scale(1.02) rotate(2deg);
+  }
+}
+
+@keyframes bugPanic {
+  0%, 100% {
+    transform: translateX(0px) rotate(-3deg);
+  }
+  25% {
+    transform: translateX(-2px) translateY(-2px) rotate(3deg);
+  }
+  75% {
+    transform: translateX(2px) translateY(-1px) rotate(-2deg);
+  }
+}
+
+@keyframes steamRise {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.7);
+  }
+  40% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-12px) scale(1.25);
+  }
+}
+
+@keyframes pulseHolo {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.06);
+  }
+}
+
+.anim-walk {
+  animation: walkWaddle 0.42s ease-in-out infinite;
+}
+
+.anim-type {
+  animation: seatTyping 0.55s ease-in-out infinite;
+}
+
+.anim-tea {
+  animation: seatRelaxTea 2.8s ease-in-out infinite;
+}
+
+.anim-speak {
+  animation: speakNod 0.9s ease-in-out infinite;
+}
+
+.anim-bug {
+  animation: bugPanic 0.45s ease-in-out infinite;
+}
+
+.anim-steam {
+  animation: steamRise 2.2s ease-out infinite;
+}
+
+.holo-pulse {
+  animation: pulseHolo 2.2s ease-in-out infinite;
+}
+
+/* Subtle architectural wood floor pattern */
+.wood-floor {
+  background-color: #271f33;
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(255, 210, 160, 0.04) 0px,
+    rgba(255, 210, 160, 0.04) 22px,
+    rgba(0, 0, 0, 0.14) 22px,
+    rgba(0, 0, 0, 0.14) 24px
+  );
+}
+
+/* Sleek dark scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(9, 12, 24, 0.5);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(168, 85, 247, 0.6);
+}

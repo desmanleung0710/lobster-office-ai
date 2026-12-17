@@ -1,0 +1,122 @@
+name: Build Windows (.exe), Android (.apk) & Live PWA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  # 1. Verify TypeScript + Unit Tests + Build Web/PWA + Deploy to GitHub Pages
+  build_pwa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install
+      - name: Typecheck & Tests
+        run: |
+          npm run typecheck
+          npm test
+      - name: Build PWA
+        run: npm run build
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy_pages:
+    needs: build_pwa
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  # 2. Build Windows Desktop Installer (.exe Setup + Portable .exe)
+  build_windows:
+    needs: build_pwa
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install
+      - name: Build Windows .exe Installer & Portable App
+        run: npm run electron:build:win
+      - name: Upload Windows installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: release/*.exe
+
+  # 3. Build Android Phone Installer (.apk)
+  build_android:
+    needs: build_pwa
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install dependencies & build web bundle
+        run: |
+          npm install
+          npm run build
+      - name: Initialize Capacitor Android project & compile APK
+        run: |
+          npx cap add android
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../Lobster-Office-AI-Android.apk
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: Lobster-Office-AI-Android.apk
+
+  # 4. Publish all Installers to GitHub Releases for 1-Click Download!
+  publish_release:
+    needs: [build_windows, build_android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Flatten release files
+        run: |
+          mkdir -p release-files
+          find artifacts -type f \( -name "*.exe" -o -name "*.apk" \) -exec cp {} release-files/ \;
+          ls -la release-files
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: "🦞 AI 團隊辦公室 v1.0.${{ github.run_number }}（Windows .exe + Android .apk）"
+          body: |
+            ## 直接下載安裝
+            - 💻 **Windows 電腦安裝檔**：下載 `.exe` 檔案雙擊即可安裝（或直接執行 Portable 免安裝版）
+            - 📱 **Android 手機安裝檔**：下載 `Lobster-Office-AI-Android.apk` 點擊安裝
+            - 🌐 **免安裝即時同步 PWA**：也可直接打開 GitHub Pages 網址一鍵安裝
+
+            ### 100% 獨立 AI 系統
+            每位 AI 角色皆直接連線至各自官方 API（Google Gemini、Anthropic Claude、OpenAI GPT、xAI Grok、Grok Bot、Manus AI、OpenRouter、DeepSeek），非共用單一模型。
+          files: release-files/*

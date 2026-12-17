@@ -1,0 +1,413 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Lobster Office AI PWA
+// ===============================================================
+//
+// Strictly private per-user workspace rooted at /users/{userId}.
+// Every collection and subcollection requires request.auth != null
+// and request.auth.uid == userId. Unmatched paths (including the
+// /users/{userId} document itself) are denied by default.
+//
+// 1. Collection: /users/{userId}/settings/{settingId}
+//    Document ID: 'vault' (only allowed settingId)
+//    Fields:
+//      - syncEnabled: bool (required)
+//      - agentBindings: map (required, size <= 10)
+//      - updatedAt: int (required, >= 0)
+//      - encryptedVault: string (optional, size <= 32768)
+//      - salt: string (optional, size <= 128)
+//      - iv: string (optional, size <= 128)
+//
+// 2. Collection: /users/{userId}/projects/{projectId}
+//    Document ID: projectId (1..64 chars)
+//    Fields (all required; id & createdAt immutable on update):
+//      - id: string (== projectId, 1..64)
+//      - title: string (1..160)
+//      - goal: string (1..4000)
+//      - phase: string in ['idle', 'planning', 'developing', 'reviewing', 'done', 'paused']
+//      - round: int (0..100)
+//      - maxRounds: int (1..50)
+//      - runnerDeviceId: string (0..128)
+//      - runnerDeviceLabel: string (0..128)
+//      - runnerHeartbeatAt: int (>= 0)
+//      - createdAt: int (>= 0, immutable on update)
+//      - updatedAt: int (>= 0)
+//
+// 3. Collection: /users/{userId}/projects/{projectId}/agents/{agentId}
+//    Document ID: agentId (1..64 chars)
+//    Fields (all required; id immutable on update):
+//      - id: string (== agentId, 1..64)
+//      - name: string (1..64)
+//      - role: string in ['pm', 'architect', 'coder', 'researcher', 'qa']
+//      - title: string (1..64)
+//      - state: string in ['idle', 'discussing', 'researching', 'writing', 'executing', 'syncing', 'error']
+//      - bubbleText: string (0..300)
+//      - currentTask: string (0..200)
+//      - provider: string (1..32)
+//      - model: string (1..128)
+//      - color: string (1..32)
+//      - updatedAt: int (>= 0)
+//
+// 4. Collection: /users/{userId}/projects/{projectId}/messages/{messageId}
+//    Document ID: messageId (1..64 chars)
+//    Lifecycle: Immutable (read, create, delete allowed; update denied)
+//    Fields (all required):
+//      - id: string (== messageId, 1..64)
+//      - senderId: string (1..64)
+//      - senderName: string (1..64)
+//      - senderRole: string (1..32)
+//      - senderType: string in ['agent', 'human', 'system']
+//      - provider: string (0..32)
+//      - model: string (0..128)
+//      - content: string (1..32000)
+//      - replyTo: string (0..64)
+//      - phase: string (0..32)
+//      - createdAt: int (>= 0)
+//
+// 5. Collection: /users/{userId}/projects/{projectId}/tasks/{taskId}
+//    Document ID: taskId (1..64 chars)
+//    Fields (all required; id immutable on update):
+//      - id: string (== taskId, 1..64)
+//      - title: string (1..200)
+//      - description: string (0..2000)
+//      - assigneeId: string (1..64)
+//      - status: string in ['todo', 'doing', 'review', 'bug', 'done']
+//      - bugNotes: string (0..2000)
+//      - updatedAt: int (>= 0)
+//
+// 6. Collection: /users/{userId}/projects/{projectId}/artifacts/{artifactId}
+//    Document ID: artifactId (1..64 chars)
+//    Fields (all required; id immutable on update):
+//      - id: string (== artifactId, 1..64)
+//      - path: string (1..256)
+//      - language: string (1..32)
+//      - content: string (0..100000)
+//      - authorId: string (1..64)
+//      - version: int (1..1000)
+//      - updatedAt: int (>= 0)
+//
+// 7. Collection: /users/{userId}/memos/{memoDate}
+//    Document ID: memoDate (1..32 chars)
+//    Fields (all required; date immutable on update):
+//      - date: string (== memoDate, 1..32)
+//      - title: string (1..160)
+//      - summary: string (1..8000)
+//      - highlights: list (size <= 20)
+//      - completedCount: int (0..10000)
+//      - updatedAt: int (>= 0)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasExactFields(data, fields) {
+      return hasOnlyAllowedFields(data, fields) && hasRequiredFields(data, fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) || isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidIntRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function isNonNegativeInt(val) {
+      return val is int && val >= 0;
+    }
+
+    function isValidList(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators (invoked on both create and update)
+    // ===============================================================
+
+    function isValidVaultSettings(data) {
+      return hasOnlyAllowedFields(data, [
+               'encryptedVault',
+               'salt',
+               'iv',
+               'syncEnabled',
+               'agentBindings',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'syncEnabled',
+               'agentBindings',
+               'updatedAt'
+             ]) &&
+             data.syncEnabled is bool &&
+             data.agentBindings is map &&
+             data.agentBindings.size() <= 10 &&
+             isNonNegativeInt(data.updatedAt) &&
+             isValidOptionalString(data, 'encryptedVault', 0, 32768) &&
+             isValidOptionalString(data, 'salt', 0, 128) &&
+             isValidOptionalString(data, 'iv', 0, 128);
+    }
+
+    function isValidProject(data, projectId) {
+      return hasExactFields(data, [
+               'id',
+               'title',
+               'goal',
+               'phase',
+               'round',
+               'maxRounds',
+               'runnerDeviceId',
+               'runnerDeviceLabel',
+               'runnerHeartbeatAt',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             isValidString(data.id, 1, 64) &&
+             data.id == projectId &&
+             isValidString(data.title, 1, 160) &&
+             isValidString(data.goal, 1, 4000) &&
+             data.phase in ['idle', 'planning', 'developing', 'reviewing', 'done', 'paused'] &&
+             isValidIntRange(data.round, 0, 100) &&
+             isValidIntRange(data.maxRounds, 1, 50) &&
+             isValidString(data.runnerDeviceId, 0, 128) &&
+             isValidString(data.runnerDeviceLabel, 0, 128) &&
+             isNonNegativeInt(data.runnerHeartbeatAt) &&
+             isNonNegativeInt(data.createdAt) &&
+             isNonNegativeInt(data.updatedAt);
+    }
+
+    function isValidAgent(data, agentId) {
+      return hasExactFields(data, [
+               'id',
+               'name',
+               'role',
+               'title',
+               'state',
+               'bubbleText',
+               'currentTask',
+               'provider',
+               'model',
+               'color',
+               'updatedAt'
+             ]) &&
+             isValidString(data.id, 1, 64) &&
+             data.id == agentId &&
+             isValidString(data.name, 1, 64) &&
+             data.role in ['pm', 'architect', 'coder', 'researcher', 'qa'] &&
+             isValidString(data.title, 1, 64) &&
+             data.state in ['idle', 'discussing', 'researching', 'writing', 'executing', 'syncing', 'error'] &&
+             isValidString(data.bubbleText, 0, 300) &&
+             isValidString(data.currentTask, 0, 200) &&
+             isValidString(data.provider, 1, 32) &&
+             isValidString(data.model, 1, 128) &&
+             isValidString(data.color, 1, 32) &&
+             isNonNegativeInt(data.updatedAt);
+    }
+
+    function isValidMessage(data, messageId) {
+      return hasExactFields(data, [
+               'id',
+               'senderId',
+               'senderName',
+               'senderRole',
+               'senderType',
+               'provider',
+               'model',
+               'content',
+               'replyTo',
+               'phase',
+               'createdAt'
+             ]) &&
+             isValidString(data.id, 1, 64) &&
+             data.id == messageId &&
+             isValidString(data.senderId, 1, 64) &&
+             isValidString(data.senderName, 1, 64) &&
+             isValidString(data.senderRole, 1, 32) &&
+             data.senderType in ['agent', 'human', 'system'] &&
+             isValidString(data.provider, 0, 32) &&
+             isValidString(data.model, 0, 128) &&
+             isValidString(data.content, 1, 32000) &&
+             isValidString(data.replyTo, 0, 64) &&
+             isValidString(data.phase, 0, 32) &&
+             isNonNegativeInt(data.createdAt);
+    }
+
+    function isValidTask(data, taskId) {
+      return hasExactFields(data, [
+               'id',
+               'title',
+               'description',
+               'assigneeId',
+               'status',
+               'bugNotes',
+               'updatedAt'
+             ]) &&
+             isValidString(data.id, 1, 64) &&
+             data.id == taskId &&
+             isValidString(data.title, 1, 200) &&
+             isValidString(data.description, 0, 2000) &&
+             isValidString(data.assigneeId, 1, 64) &&
+             data.status in ['todo', 'doing', 'review', 'bug', 'done'] &&
+             isValidString(data.bugNotes, 0, 2000) &&
+             isNonNegativeInt(data.updatedAt);
+    }
+
+    function isValidArtifact(data, artifactId) {
+      return hasExactFields(data, [
+               'id',
+               'path',
+               'language',
+               'content',
+               'authorId',
+               'version',
+               'updatedAt'
+             ]) &&
+             isValidString(data.id, 1, 64) &&
+             data.id == artifactId &&
+             isValidString(data.path, 1, 256) &&
+             isValidString(data.language, 1, 32) &&
+             isValidString(data.content, 0, 100000) &&
+             isValidString(data.authorId, 1, 64) &&
+             isValidIntRange(data.version, 1, 1000) &&
+             isNonNegativeInt(data.updatedAt);
+    }
+
+    function isValidMemo(data, memoDate) {
+      return hasExactFields(data, [
+               'date',
+               'title',
+               'summary',
+               'highlights',
+               'completedCount',
+               'updatedAt'
+             ]) &&
+             isValidString(data.date, 1, 32) &&
+             data.date == memoDate &&
+             isValidString(data.title, 1, 160) &&
+             isValidString(data.summary, 1, 8000) &&
+             isValidList(data.highlights, 20) &&
+             isValidIntRange(data.completedCount, 0, 10000) &&
+             isNonNegativeInt(data.updatedAt);
+    }
+
+    // ===============================================================
+    // Default Deny All Unmatched Paths
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Strictly Private Per-User Workspace Rules
+    // ===============================================================
+
+    match /users/{userId} {
+
+      // 1. User vault settings (only settingId == 'vault' permitted)
+      match /settings/{settingId} {
+        allow read: if isOwner(userId) && settingId == 'vault';
+        allow create: if isOwner(userId) &&
+                         settingId == 'vault' &&
+                         isValidVaultSettings(request.resource.data);
+        allow update: if isOwner(userId) &&
+                         settingId == 'vault' &&
+                         isValidVaultSettings(request.resource.data);
+        allow delete: if isOwner(userId) && settingId == 'vault';
+      }
+
+      // 2. Projects
+      match /projects/{projectId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidProject(request.resource.data, projectId);
+        allow update: if isOwner(userId) &&
+                         isValidProject(request.resource.data, projectId) &&
+                         areImmutableFieldsUnchanged(['id', 'createdAt']);
+        allow delete: if isOwner(userId);
+
+        // 3. Project Agents
+        match /agents/{agentId} {
+          allow read: if isOwner(userId);
+          allow create: if isOwner(userId) &&
+                           isValidAgent(request.resource.data, agentId);
+          allow update: if isOwner(userId) &&
+                           isValidAgent(request.resource.data, agentId) &&
+                           areImmutableFieldsUnchanged(['id']);
+          allow delete: if isOwner(userId);
+        }
+
+        // 4. Project Messages (immutable; delete allowed for project cleanup)
+        match /messages/{messageId} {
+          allow read: if isOwner(userId);
+          allow create: if isOwner(userId) &&
+                           isValidMessage(request.resource.data, messageId);
+          allow update: if false;
+          allow delete: if isOwner(userId);
+        }
+
+        // 5. Project Tasks
+        match /tasks/{taskId} {
+          allow read: if isOwner(userId);
+          allow create: if isOwner(userId) &&
+                           isValidTask(request.resource.data, taskId);
+          allow update: if isOwner(userId) &&
+                           isValidTask(request.resource.data, taskId) &&
+                           areImmutableFieldsUnchanged(['id']);
+          allow delete: if isOwner(userId);
+        }
+
+        // 6. Project Artifacts
+        match /artifacts/{artifactId} {
+          allow read: if isOwner(userId);
+          allow create: if isOwner(userId) &&
+                           isValidArtifact(request.resource.data, artifactId);
+          allow update: if isOwner(userId) &&
+                           isValidArtifact(request.resource.data, artifactId) &&
+                           areImmutableFieldsUnchanged(['id']);
+          allow delete: if isOwner(userId);
+        }
+      }
+
+      // 7. Daily Memos
+      match /memos/{memoDate} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidMemo(request.resource.data, memoDate);
+        allow update: if isOwner(userId) &&
+                         isValidMemo(request.resource.data, memoDate) &&
+                         areImmutableFieldsUnchanged(['date']);
+        allow delete: if isOwner(userId);
+      }
+    }
+  }
+}
