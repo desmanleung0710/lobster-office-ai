@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Building2,
   Cloud,
@@ -23,6 +23,11 @@ import { AccountSetupModal } from './components/AccountSetupModal';
 import { DailyMemoModal } from './components/DailyMemoModal';
 import { InstallPwaBanner } from './components/InstallPwaBanner';
 import { useOfficeStore } from './services/officeStore';
+import {
+  buildSmartGoogleFreeAssignments,
+  exchangeOpenRouterAuthCode,
+  hasSavedProviderToken,
+} from './services/oauthGoogle';
 import {
   AGENT_AVATARS,
   AGENT_PRIVATE_ROOM,
@@ -61,11 +66,79 @@ export function App() {
   const [setupOpen, setSetupOpen] = useState(false);
   const [memoOpen, setMemoOpen] = useState(false);
   const [authMsg, setAuthMsg] = useState('');
+  const [oauthNotice, setOauthNotice] = useState('');
   const [clockText, setClockText] = useState(() => formatLiveTime(new Date()));
+  const handledOAuthCodes = useRef<Set<string>>(new Set());
+  const latestStoreRef = useRef(store);
+  latestStoreRef.current = store;
 
   useEffect(() => {
     const t = setInterval(() => setClockText(formatLiveTime(new Date())), 30_000);
     return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    const handleOAuthCode = async (code: string) => {
+      if (!code || handledOAuthCodes.current.has(code)) return;
+      handledOAuthCodes.current.add(code);
+      try {
+        const apiKey = await exchangeOpenRouterAuthCode(code);
+        const curStore = latestStoreRef.current;
+        const nextCreds = {
+          ...curStore.credentials,
+          openrouter: {
+            ...(curStore.credentials.openrouter ?? {}),
+            apiKey,
+          },
+        };
+        await curStore.saveAllCredentials(nextCreds);
+
+        const decisions = buildSmartGoogleFreeAssignments(
+          curStore.agents,
+          nextCreds,
+          'free-eco',
+        );
+        await Promise.all(
+          decisions.map((d) => curStore.updateAgentBinding(d.agentId, d.provider, d.model)),
+        );
+
+        const nativeCount = decisions.filter((d) => d.source === 'native-token').length;
+        const freeCount = decisions.filter((d) => d.source === 'openrouter-free').length;
+        const unregistered = ['gemini', 'claude', 'grok', 'grok-bot', 'manus']
+          .filter((p) => !hasSavedProviderToken(p as AIProviderId, nextCreds))
+          .map((p) => PROVIDER_SPECS[p as AIProviderId].shortName);
+
+        const note =
+          `✅ Google 帳號一鍵登入 OpenRouter 成功！已保留 ${nativeCount} 隻專屬 Token AI，並為其餘 ${freeCount} 隻自動套用 :free 免費模型。` +
+          (unregistered.length
+            ? `（提醒：${unregistered.join('、')} 尚未綁定獨立官網帳號／Key，現已免費代打中，可隨時於下方列表用 Google 註冊升級。）`
+            : '');
+        setOauthNotice(note);
+        setSetupOpen(true);
+      } catch (err) {
+        setOauthNotice(`❌ Google 授權完成失敗：${err instanceof Error ? err.message : String(err)}`);
+        setSetupOpen(true);
+      }
+    };
+
+    const params = new URLSearchParams(window.location.search);
+    const urlCode = params.get('code');
+    if (urlCode) {
+      params.delete('code');
+      const cleanedSearch = params.toString();
+      const cleanedUrl = `${window.location.pathname}${cleanedSearch ? `?${cleanedSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', cleanedUrl);
+      void handleOAuthCode(urlCode);
+    }
+
+    const onElectronOAuth = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      if (typeof detail === 'string') {
+        void handleOAuthCode(detail);
+      }
+    };
+    window.addEventListener('lobster-oauth-code', onElectronOAuth);
+    return () => window.removeEventListener('lobster-oauth-code', onElectronOAuth);
   }, []);
 
   const privateRoomOwnerId = HQ_DOORPLATES.find((d) => d.roomId === activeRoom)?.ownerAgentId;
@@ -141,10 +214,10 @@ export function App() {
           <button
             type="button"
             onClick={() => setSetupOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 text-indigo-100 text-xs font-semibold"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/45 text-sky-100 text-xs font-semibold"
           >
-            <Settings2 className="w-3.5 h-3.5 text-sky-300" />
-            <span>AI 帳號</span>
+            <Settings2 className="w-3.5 h-3.5 text-amber-300" />
+            <span>Google 登入 / AI 帳號</span>
           </button>
 
           {store.user ? (
@@ -592,6 +665,7 @@ export function App() {
         firebaseProjectId={store.firebaseProjectId}
         isSignedIn={Boolean(store.user)}
         deviceLabel={store.deviceLabel}
+        oauthNotice={oauthNotice}
         onClose={() => setSetupOpen(false)}
         onUpdateBinding={store.updateAgentBinding}
         onSaveCredentials={store.saveAllCredentials}

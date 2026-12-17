@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Bot,
   CheckCircle2,
   Cloud,
@@ -8,13 +9,16 @@ import {
   Lock,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Unlock,
   X,
   XCircle,
 } from 'lucide-react';
 import {
+  INTELLIGENCE_TIER_META,
   PROVIDER_SPECS,
   type AIProviderId,
+  type IntelligenceTier,
   type LobsterAgent,
   type ProviderCredentialMap,
   type ProviderCredentials,
@@ -26,6 +30,12 @@ import {
   saveRuntimeFirebaseConfig,
   type FirebaseWebConfig,
 } from '../services/firebase';
+import {
+  buildSmartGoogleFreeAssignments,
+  hasSavedProviderToken,
+  inspectGoogleAccountReadiness,
+  startOpenRouterGoogleOAuth,
+} from '../services/oauthGoogle';
 
 interface AccountSetupModalProps {
   open: boolean;
@@ -36,6 +46,7 @@ interface AccountSetupModalProps {
   firebaseProjectId: string;
   isSignedIn: boolean;
   deviceLabel: string;
+  oauthNotice?: string;
   onClose: () => void;
   onUpdateBinding: (agentId: string, provider: AIProviderId, model?: string) => Promise<void>;
   onSaveCredentials: (creds: ProviderCredentialMap, syncPin?: string) => Promise<void>;
@@ -64,6 +75,7 @@ export const AccountSetupModal: React.FC<AccountSetupModalProps> = ({
   firebaseProjectId,
   isSignedIn,
   deviceLabel,
+  oauthNotice,
   onClose,
   onUpdateBinding,
   onSaveCredentials,
@@ -71,12 +83,24 @@ export const AccountSetupModal: React.FC<AccountSetupModalProps> = ({
 }) => {
   const [tab, setTab] = useState<'agents' | 'keys' | 'cloud'>('agents');
   const [draftCreds, setDraftCreds] = useState<ProviderCredentialMap>(credentials);
+  const [selectedTier, setSelectedTier] = useState<IntelligenceTier>('free-eco');
+  const [oauthStarting, setOauthStarting] = useState(false);
   const [syncPin, setSyncPin] = useState('');
   const [unlockPin, setUnlockPin] = useState('');
   const [saveMessage, setSaveMessage] = useState('');
   const [testResults, setTestResults] = useState<
     Partial<Record<AIProviderId, ProviderTestResult | 'testing'>>
   >({});
+
+  useEffect(() => {
+    setDraftCreds(credentials);
+  }, [credentials]);
+
+  const readinessItems = useMemo(
+    () => inspectGoogleAccountReadiness(draftCreds),
+    [draftCreds],
+  );
+  const hasOpenRouterToken = hasSavedProviderToken('openrouter', draftCreds);
 
   const existingFb = loadFirebaseConfig();
   const [fbJsonInput, setFbJsonInput] = useState<string>(
@@ -128,9 +152,36 @@ export const AccountSetupModal: React.FC<AccountSetupModalProps> = ({
     setTestResults((prev) => ({ ...prev, [pid]: res }));
   };
 
-  const applyPreset = async (preset: 'demo' | 'superteam' | 'openrouter') => {
+  const handleOneClickGoogleOAuth = async () => {
+    setOauthStarting(true);
+    setSaveMessage('');
+    try {
+      await startOpenRouterGoogleOAuth();
+    } catch (err) {
+      setOauthStarting(false);
+      setSaveMessage(`❌ 無法啟動 Google OAuth 登入：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const applyTier = async (tier: IntelligenceTier) => {
+    setSelectedTier(tier);
+    const decisions = buildSmartGoogleFreeAssignments(agents, draftCreds, tier);
+    await Promise.all(
+      decisions.map((d) => onUpdateBinding(d.agentId, d.provider, d.model)),
+    );
+    const nativeCount = decisions.filter((d) => d.source === 'native-token').length;
+    const freeCount = decisions.filter((d) => d.source === 'openrouter-free').length;
+    const meta = INTELLIGENCE_TIER_META[tier];
+    setSaveMessage(
+      `${meta.emoji} 已套用「${meta.label}」：${nativeCount} 隻保留獨立專屬 Token 直連，${freeCount} 隻由 Google 免費 :free 通道運行。`,
+    );
+  };
+
+  const applyPreset = async (preset: 'demo' | 'superteam' | 'openrouter' | 'google-free') => {
     if (preset === 'demo') {
       await Promise.all(agents.map((a) => onUpdateBinding(a.id, 'demo', 'lobster-sim-v1')));
+    } else if (preset === 'google-free') {
+      await applyTier('free-eco');
     } else if (preset === 'openrouter') {
       const map: Record<string, string> = {
         'pm-lobster': 'google/gemini-2.5-flash',
@@ -182,7 +233,7 @@ export const AccountSetupModal: React.FC<AccountSetupModalProps> = ({
         <div className="px-4 py-3 bg-purple-950/50 border-b border-purple-500/30 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 font-bold text-sm text-white">
             <Bot className="w-5 h-5 text-rose-400" />
-            <span>AI 帳號連接中心與雲端雙端同步</span>
+            <span>AI 帳號連接中心與 Google 免費登入</span>
           </div>
           <button
             type="button"
@@ -204,7 +255,7 @@ export const AccountSetupModal: React.FC<AccountSetupModalProps> = ({
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            🦞 1. 龍蝦大腦指派
+            🦞 1. Google 一鍵登入與智能分級
           </button>
           <button
             type="button"
@@ -215,7 +266,7 @@ export const AccountSetupModal: React.FC<AccountSetupModalProps> = ({
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            🔑 2. AI 官方開戶與 API Key
+            🔑 2. 個別 AI 官方 Key 與開戶狀態
           </button>
           <button
             type="button"
@@ -232,13 +283,157 @@ export const AccountSetupModal: React.FC<AccountSetupModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {oauthNotice && (
+            <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-xs text-emerald-100">
+              {oauthNotice}
+            </div>
+          )}
+
           {tab === 'agents' && (
             <div className="space-y-3">
+              {/* Hero One-Click Google OAuth Free Token Center */}
+              <div className="p-3.5 rounded-2xl bg-gradient-to-br from-sky-950/60 via-indigo-950/60 to-purple-950/50 border border-sky-400/35 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div>
+                    <div className="text-xs sm:text-sm font-bold text-white flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4 text-amber-300" />
+                      <span>Google 帳號一鍵自動登入 · 免費 Token 中心</span>
+                    </div>
+                    <p className="text-[11px] text-slate-300 mt-1 leading-relaxed">
+                      一按透過 Google 登入 OpenRouter（自動回傳免手動貼 Key），凡未設定專屬付費 Token 嘅龍蝦會自動使用 <code className="text-emerald-300">:free</code> 免費模型；遇 429 限流會自動輪替至 <code className="text-sky-300">openrouter/free</code>。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={oauthStarting}
+                    onClick={() => void handleOneClickGoogleOAuth()}
+                    className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 font-extrabold text-xs shadow-lg transition cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>
+                      {oauthStarting
+                        ? '正在前往 Google 授權...'
+                        : hasOpenRouterToken
+                          ? '重新用 Google 帳號授權'
+                          : '用 Google 帳號一鍵登入免費玩'}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Intelligence Tier Selector ("比用戶選擇用咩程度 AI 智能") */}
+                <div className="pt-2 border-t border-white/10 space-y-1.5">
+                  <div className="text-[11px] font-semibold text-amber-200 flex items-center justify-between">
+                    <span>🎛️ 選擇 AI 智能程度（有獨立 Token 會自動優先直連該 AI）：</span>
+                    {hasOpenRouterToken && (
+                      <span className="text-[10px] text-emerald-300">● Google 免費通道已連線</span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {(['free-eco', 'balanced', 'pro-max'] as IntelligenceTier[]).map((tier) => {
+                      const meta = INTELLIGENCE_TIER_META[tier];
+                      const active = selectedTier === tier;
+                      return (
+                        <button
+                          key={tier}
+                          type="button"
+                          onClick={() => void applyTier(tier)}
+                          className={`p-2 rounded-xl border text-left transition cursor-pointer ${
+                            active
+                              ? 'border-amber-300 bg-amber-500/20 text-white shadow'
+                              : 'border-white/10 bg-slate-950/60 text-slate-300 hover:border-sky-400/50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1 text-xs font-bold">
+                            <span>
+                              {meta.emoji} {meta.label}
+                            </span>
+                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-black/30 text-amber-200">
+                              {meta.badge}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-400 mt-1 leading-snug">
+                            {meta.description}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 5-AI Google Account Registration & Unregistered Prompt Checklist */}
+                <div className="pt-2 border-t border-white/10 space-y-1.5">
+                  <div className="text-[11px] font-semibold text-slate-200">
+                    🔍 5 間 AI 帳號與 Google 註冊狀態提醒（未註冊獨立官網會明確提示）：
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {readinessItems.map((item) => (
+                      <div
+                        key={item.provider}
+                        className={`p-2 rounded-xl border text-[11px] flex flex-col justify-between gap-1 ${
+                          item.status === 'native-token'
+                            ? 'border-emerald-500/40 bg-emerald-950/25'
+                            : item.status === 'openrouter-free'
+                              ? 'border-sky-500/35 bg-sky-950/25'
+                              : 'border-amber-500/45 bg-amber-950/25'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-bold text-white truncate">{item.label}</span>
+                          {item.status === 'native-token' ? (
+                            <span className="shrink-0 text-[10px] text-emerald-300 font-semibold">
+                              ✅ 獨立 Token
+                            </span>
+                          ) : item.status === 'openrouter-free' ? (
+                            <span className="shrink-0 text-[10px] text-sky-300 font-semibold">
+                              🆓 免費代打中
+                            </span>
+                          ) : (
+                            <span className="shrink-0 text-[10px] text-amber-300 font-semibold flex items-center gap-0.5">
+                              <AlertTriangle className="w-3 h-3" /> 未有獨立註冊
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-slate-300 leading-snug">{item.message}</div>
+                        <div className="flex items-center justify-between gap-2 pt-0.5">
+                          <span className="text-[9.5px] text-slate-400">{item.ownerRoleLabel}</span>
+                          {item.status !== 'native-token' && item.signupUrl && (
+                            <div className="flex items-center gap-1.5">
+                              <a
+                                href={item.signupUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-0.5 text-[10px] text-amber-300 hover:underline"
+                              >
+                                用 Google 註冊 <ExternalLink className="w-2.5 h-2.5" />
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => setTab('keys')}
+                                className="text-[10px] text-sky-300 hover:underline cursor-pointer"
+                              >
+                                填 Key
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-900/70 border border-slate-800">
                 <div className="text-xs text-slate-300">
-                  自由幫每隻龍蝦指定不同 AI 大腦（支援 Gemini / Claude / GPT / Grok / Grok Bot / Manus / OpenRouter / DeepSeek）
+                  亦支援逐隻龍蝦微調專屬大腦或一鍵切換陣容：
                 </div>
                 <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void applyPreset('google-free')}
+                    className="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-[11px] font-semibold"
+                  >
+                    🆓 一鍵 Token 優先 + 免費
+                  </button>
                   <button
                     type="button"
                     onClick={() => void applyPreset('demo')}
@@ -262,6 +457,12 @@ export const AccountSetupModal: React.FC<AccountSetupModalProps> = ({
                   </button>
                 </div>
               </div>
+
+              {saveMessage && (
+                <div className="text-xs px-3 py-2 rounded-xl bg-slate-900/90 border border-slate-700 text-slate-200">
+                  {saveMessage}
+                </div>
+              )}
 
               <div className="space-y-2.5">
                 {agents.map((agent) => {
@@ -291,14 +492,20 @@ export const AccountSetupModal: React.FC<AccountSetupModalProps> = ({
                           </div>
                           <div className="text-[11px] mt-0.5">
                             {hasKey ? (
-                              <span className="text-emerald-400">● 已就緒</span>
+                              <span className="text-emerald-400">
+                                ● 已就緒（直連 {spec.shortName}）
+                              </span>
+                            ) : hasOpenRouterToken ? (
+                              <span className="text-sky-300">
+                                🆓 未綁定 {spec.shortName} Key，將自動轉由 Google 免費通道 (:free) 運作
+                              </span>
                             ) : (
                               <button
                                 type="button"
                                 onClick={() => setTab('keys')}
                                 className="text-amber-300 underline hover:text-amber-200"
                               >
-                                尚未填入 {spec.shortName} API Key（點此去填寫／開戶）
+                                尚未填入 {spec.shortName} API Key（可用上方 Google 一鍵免費登入或點此開戶）
                               </button>
                             )}
                           </div>

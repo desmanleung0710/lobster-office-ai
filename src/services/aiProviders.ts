@@ -26,6 +26,8 @@ export interface AICallRequest {
   signal?: AbortSignal;
   onProgress?: (statusText: string) => void;
   fetchImpl?: typeof fetch;
+  /** Auto-route to openrouter/free when rate-limited (429) or when direct provider has no key/quota and OpenRouter token exists */
+  allowFreeFallback?: boolean;
 }
 
 export interface AICallResponse {
@@ -603,7 +605,35 @@ async function callManus(
   throw new Error(`Manus 任務執行逾時（任務編號 ${taskId}），請稍後到 Manus 控制台檢視結果。`);
 }
 
-export async function callAIProvider(req: AICallRequest): Promise<AICallResponse> {
+function shouldTriggerFreeFallback(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    /尚未設定/.test(msg) ||
+    /HTTP (401|402|403|404|429|502|503)/.test(msg) ||
+    /CORS|Failed to fetch|rate limit|quota/i.test(msg)
+  );
+}
+
+async function callOpenRouterDirect(
+  apiKey: string,
+  model: string,
+  req: AICallRequest,
+): Promise<AICallResponse> {
+  const text = await callOpenAICompatible(
+    'https://openrouter.ai/api/v1/chat/completions',
+    apiKey,
+    model,
+    req,
+    {
+      'HTTP-Referer':
+        typeof window !== 'undefined' ? window.location.origin : 'https://lobster-office.app',
+      'X-Title': 'Lobster Office AI',
+    },
+  );
+  return { text, provider: 'openrouter', model };
+}
+
+async function callPrimaryProvider(req: AICallRequest): Promise<AICallResponse> {
   const creds = req.credentials[req.provider] ?? {};
 
   if (req.provider === 'demo') {
@@ -661,17 +691,19 @@ export async function callAIProvider(req: AICallRequest): Promise<AICallResponse
   if (req.provider === 'openrouter') {
     const apiKey = creds.apiKey?.trim();
     if (!apiKey) throw new Error('尚未設定 OpenRouter API Key');
-    const text = await callOpenAICompatible(
-      'https://openrouter.ai/api/v1/chat/completions',
-      apiKey,
-      req.model,
-      req,
-      {
-        'HTTP-Referer': typeof window !== 'undefined' ? window.location.origin : 'https://lobster-office.app',
-        'X-Title': 'Lobster Office AI',
-      },
-    );
-    return { text, provider: 'openrouter', model: req.model };
+    try {
+      return await callOpenRouterDirect(apiKey, req.model, req);
+    } catch (err) {
+      if (
+        req.allowFreeFallback !== false &&
+        req.model !== 'openrouter/free' &&
+        (req.model.endsWith(':free') || /HTTP (429|404|502|503)/.test(String(err)))
+      ) {
+        req.onProgress?.('免費模型遇限流，自動輪替至 openrouter/free 免費備援通道...');
+        return callOpenRouterDirect(apiKey, 'openrouter/free', req);
+      }
+      throw err;
+    }
   }
 
   if (req.provider === 'deepseek') {
@@ -687,6 +719,27 @@ export async function callAIProvider(req: AICallRequest): Promise<AICallResponse
   }
 
   throw new Error(`不支援的 AI 供應商：${req.provider}`);
+}
+
+export async function callAIProvider(req: AICallRequest): Promise<AICallResponse> {
+  try {
+    return await callPrimaryProvider(req);
+  } catch (err) {
+    const openrouterKey = req.credentials.openrouter?.apiKey?.trim();
+    if (
+      req.allowFreeFallback !== false &&
+      req.provider !== 'demo' &&
+      req.provider !== 'openrouter' &&
+      openrouterKey &&
+      shouldTriggerFreeFallback(err)
+    ) {
+      req.onProgress?.(
+        `${PROVIDER_SPECS[req.provider]?.shortName ?? req.provider} 暫無可用免費額度，自動改用 Google 免費通道 (openrouter/free)...`,
+      );
+      return callOpenRouterDirect(openrouterKey, 'openrouter/free', req);
+    }
+    throw err;
+  }
 }
 
 export async function testProviderConnection(

@@ -283,15 +283,20 @@ export const PROVIDER_SPECS: Record<AIProviderId, ProviderSpec> = {
   },
   openrouter: {
     id: 'openrouter',
-    name: 'OpenRouter（1 把 Key 呼叫全部 AI）',
+    name: 'OpenRouter（一鍵 Google 登入 · 支援免費 :free 模型）',
     shortName: 'OpenRouter',
     badgeColor: '#ec4899',
-    description: '⭐ 省事首選！開 1 個帳號就能自由切換 Gemini、Claude、GPT、Grok、DeepSeek。',
+    description: '⭐ 支援一鍵 Google 帳號 OAuth 登入免手動貼 Key！內建多款 $0 免費 (:free) 與自動容錯模型。',
     signupUrl: 'https://openrouter.ai/keys',
-    signupLabel: '前往 OpenRouter 取得萬用 Key',
+    signupLabel: '前往 OpenRouter 取得 Key',
     requiresKey: true,
-    defaultModel: 'google/gemini-2.5-flash',
+    defaultModel: 'openrouter/free',
     models: [
+      { id: 'openrouter/free', label: '🆓 OpenRouter Free Router（自動輪替可用免費模型）' },
+      { id: 'google/gemini-2.0-flash-exp:free', label: '🆓 Gemini 2.0 Flash Exp (Free 免費)' },
+      { id: 'deepseek/deepseek-r1:free', label: '🆓 DeepSeek R1 (Free 免費強推理)' },
+      { id: 'qwen/qwen3-coder:free', label: '🆓 Qwen3 Coder (Free 免費寫程式)' },
+      { id: 'meta-llama/llama-3.3-70b-instruct:free', label: '🆓 Llama 3.3 70B (Free 免費通用)' },
       { id: 'google/gemini-2.5-flash', label: 'Gemini 2.5 Flash (via OpenRouter)' },
       { id: 'anthropic/claude-sonnet-4', label: 'Claude Sonnet 4 (via OpenRouter)' },
       { id: 'openai/gpt-4o', label: 'GPT-4o (via OpenRouter)' },
@@ -313,6 +318,32 @@ export const PROVIDER_SPECS: Record<AIProviderId, ProviderSpec> = {
       { id: 'deepseek-chat', label: 'DeepSeek V3 (Chat)' },
       { id: 'deepseek-reasoner', label: 'DeepSeek R1 (Reasoner)' },
     ],
+  },
+};
+
+export type IntelligenceTier = 'free-eco' | 'balanced' | 'pro-max';
+
+export const INTELLIGENCE_TIER_META: Record<
+  IntelligenceTier,
+  { label: string; emoji: string; badge: string; description: string }
+> = {
+  'free-eco': {
+    label: '免費高 CP (:free)',
+    emoji: '🆓',
+    badge: '$0 免費優先',
+    description: '有專屬 Token 優先直連該 AI；其餘自動使用 OpenRouter :free 零元模型（如遇 429 限流自動輪替）。',
+  },
+  balanced: {
+    label: '均衡智能模式',
+    emoji: '⚡',
+    badge: '速度與品質平衡',
+    description: '有專屬 Token 優先直連均衡主力模型（Flash / Haiku / Grok 4.6），其餘透過 OpenRouter 中階模型執行。',
+  },
+  'pro-max': {
+    label: '旗艦最強推理',
+    emoji: '🧠',
+    badge: '最高智商模式',
+    description: '全力調用各平台頂級旗艦模型（Gemini 2.5 Pro / Claude Sonnet 4 / Grok 4.7 / Manus Max / DeepSeek R1）。',
   },
 };
 

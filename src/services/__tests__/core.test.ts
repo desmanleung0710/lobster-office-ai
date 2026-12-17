@@ -23,6 +23,11 @@ import {
   MEETING_CHAIR_XS,
   computeMansionPath,
 } from '../../office/mansionGraph';
+import {
+  buildSmartGoogleFreeAssignments,
+  exchangeOpenRouterAuthCode,
+  inspectGoogleAccountReadiness,
+} from '../oauthGoogle';
 
 describe('Encrypted API Key Vault (Web Crypto AES-GCM)', () => {
   it('encrypts and decrypts multi-provider credentials including Grok, Grok Bot, and Manus', async () => {
@@ -313,4 +318,118 @@ describe('2-Story Mansion Physics Graph & 30 Sprite Poses', () => {
     }
   });
 });
+
+describe('Google One-Click Free Login, Token-First Tiering & 429 Fallback', () => {
+  it('keeps native token providers first and routes unconfigured agents to :free models', () => {
+    const creds = {
+      gemini: { apiKey: 'AIza-my-free-gemini' },
+      openrouter: { apiKey: 'sk-or-v1-google-oauth' },
+    };
+
+    const freeDecisions = buildSmartGoogleFreeAssignments(DEFAULT_AGENTS, creds, 'free-eco');
+    const pm = freeDecisions.find((d) => d.agentId === 'pm-lobster');
+    const coder = freeDecisions.find((d) => d.agentId === 'coder-lobster');
+
+    expect(pm).toMatchObject({
+      provider: 'gemini',
+      model: 'gemini-2.5-flash',
+      source: 'native-token',
+    });
+    expect(coder).toMatchObject({
+      provider: 'openrouter',
+      model: 'qwen/qwen3-coder:free',
+      source: 'openrouter-free',
+    });
+
+    const proDecisions = buildSmartGoogleFreeAssignments(DEFAULT_AGENTS, creds, 'pro-max');
+    expect(proDecisions.find((d) => d.agentId === 'pm-lobster')?.model).toBe('gemini-2.5-pro');
+    expect(proDecisions.find((d) => d.agentId === 'coder-lobster')?.model).toBe('x-ai/grok-4');
+  });
+
+  it('reports readiness status clearly for native token vs free fallback vs unregistered platforms', () => {
+    const items = inspectGoogleAccountReadiness({
+      gemini: { apiKey: 'AIza-key' },
+      openrouter: { apiKey: 'sk-or-oauth' },
+    });
+    expect(items.find((i) => i.provider === 'gemini')?.status).toBe('native-token');
+    expect(items.find((i) => i.provider === 'claude')?.status).toBe('openrouter-free');
+
+    const emptyItems = inspectGoogleAccountReadiness({});
+    expect(emptyItems.find((i) => i.provider === 'openrouter')?.status).toBe(
+      'needs-google-registration',
+    );
+    expect(emptyItems.find((i) => i.provider === 'grok')?.status).toBe(
+      'needs-google-registration',
+    );
+  });
+
+  it('rotates to openrouter/free on HTTP 429 rate-limit and supports direct-to-free fallback', async () => {
+    const seenModels: string[] = [];
+    const mockFetch = vi.fn().mockImplementation(async (_url, init) => {
+      const parsed = JSON.parse(String((init as RequestInit).body));
+      seenModels.push(parsed.model);
+      if (parsed.model === 'qwen/qwen3-coder:free') {
+        return {
+          ok: false,
+          status: 429,
+          statusText: 'Too Many Requests',
+          text: async () => 'Rate limit reached',
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({ choices: [{ message: { content: '免費容錯備援成功！' } }] }),
+      };
+    });
+
+    const res = await callAIProvider({
+      provider: 'openrouter',
+      model: 'qwen/qwen3-coder:free',
+      agentRole: 'coder',
+      agentName: '青螯工程師',
+      systemPrompt: 'sys',
+      userPrompt: 'hi',
+      credentials: { openrouter: { apiKey: 'sk-or-123' } },
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+
+    expect(seenModels).toEqual(['qwen/qwen3-coder:free', 'openrouter/free']);
+    expect(res).toMatchObject({
+      provider: 'openrouter',
+      model: 'openrouter/free',
+      text: '免費容錯備援成功！',
+    });
+
+    const fallbackRes = await callAIProvider({
+      provider: 'claude',
+      model: 'claude-sonnet-4-20250514',
+      agentRole: 'architect',
+      agentName: '金甲架構師',
+      systemPrompt: 'sys',
+      userPrompt: 'arch',
+      credentials: { openrouter: { apiKey: 'sk-or-123' } },
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+    expect(fallbackRes.provider).toBe('openrouter');
+    expect(fallbackRes.model).toBe('openrouter/free');
+  });
+
+  it('exchanges OpenRouter OAuth PKCE code for an API key', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ key: 'sk-or-v1-pkce-issued' }),
+    });
+    const key = await exchangeOpenRouterAuthCode(
+      'auth-code-999',
+      'verifier-abc',
+      mockFetch as unknown as typeof fetch,
+    );
+    expect(key).toBe('sk-or-v1-pkce-issued');
+    expect(mockFetch).toHaveBeenCalledWith(
+      'https://openrouter.ai/api/v1/auth/keys',
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+});
+
 
